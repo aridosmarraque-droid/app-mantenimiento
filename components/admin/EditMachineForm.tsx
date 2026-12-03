@@ -348,9 +348,26 @@ export const EditMachineForm: React.FC<Props> = ({ machine: initialMachine, onBa
                 {/* Formulario de Tarea (Añadir/Editar) */}
                 <div id="plan-form" className={`p-5 rounded-2xl border-2 transition-all shadow-sm space-y-4 ${editingDefId ? 'bg-indigo-50 border-indigo-200' : 'bg-slate-50 border-slate-100'}`}>
                     <div className="flex justify-between items-center">
-                        <h5 className="font-bold text-slate-700 uppercase text-xs">
-                            {editingDefId ? 'Modificando Tarea Existente' : 'Programar Nueva Tarea'}
-                        </h5>
+                        <div>
+                            <h5 className="font-bold text-slate-700 uppercase text-xs">
+                                {editingDefId ? 'Modificando Tarea Existente' : 'Programar Nueva Tarea'}
+                            </h5>
+                            {editingDefId && (() => {
+                                const editingDef = machine.maintenanceDefs.find(d => d.id === editingDefId);
+                                if (!editingDef) return null;
+                                if (editingDef.maintenanceType === 'HOURS') {
+                                    const lastH = editingDef.lastMaintenanceHours ?? 0;
+                                    const dueH = lastH + (editingDef.intervalHours || 0);
+                                    const remH = Number((dueH - Number(currentHours || 0)).toFixed(2));
+                                    return (
+                                        <p className={`text-[10px] font-black uppercase mt-0.5 ${remH <= 0 ? 'text-red-600' : remH <= (editingDef.warningHours || 0) ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                            Horas restantes: {remH}h (Último: {lastH}h • Próximo: {dueH}h)
+                                        </p>
+                                    );
+                                }
+                                return null;
+                            })()}
+                        </div>
                         {editingDefId && (
                             <button onClick={resetDefForm} className="text-[10px] font-black text-slate-400 hover:text-slate-600 flex items-center gap-1 uppercase">
                                 <X size={14}/> Cancelar Edición
@@ -418,19 +435,49 @@ export const EditMachineForm: React.FC<Props> = ({ machine: initialMachine, onBa
                 {/* Listado de Tareas Definidas */}
                 <div className="space-y-2">
                     <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">Tareas Programadas Actuales</h5>
-                    {machine.maintenanceDefs.map((d) => (
-                        <div key={d.id} className="flex justify-between items-center bg-white p-4 rounded-2xl border border-slate-100 shadow-sm hover:border-indigo-100 transition-colors group">
+                    {machine.maintenanceDefs.map((d) => {
+                        const isDate = d.maintenanceType === 'DATE';
+                        const lastHours = d.lastMaintenanceHours ?? 0;
+                        const intervalHours = d.intervalHours || 0;
+                        const nextDueHours = lastHours + intervalHours;
+                        const remainingHours = Number((nextDueHours - Number(currentHours || 0)).toFixed(2));
+
+                        let remainingDays: number | null = null;
+                        if (isDate && d.nextDate) {
+                            const todayZero = new Date();
+                            todayZero.setHours(0, 0, 0, 0);
+                            const nextD = new Date(d.nextDate);
+                            nextD.setHours(0, 0, 0, 0);
+                            remainingDays = Math.ceil((nextD.getTime() - todayZero.getTime()) / (1000 * 60 * 60 * 24));
+                        }
+
+                        const isOverdue = isDate ? (remainingDays !== null && remainingDays <= 0) : remainingHours <= 0;
+                        const isWarning = isDate
+                            ? (remainingDays !== null && remainingDays > 0 && remainingDays <= 15)
+                            : (remainingHours > 0 && remainingHours <= (d.warningHours || 0));
+
+                        return (
+                        <div key={d.id} className={`flex justify-between items-center bg-white p-4 rounded-2xl border shadow-sm hover:border-indigo-100 transition-colors group ${isOverdue ? 'border-red-200 bg-red-50/20' : isWarning ? 'border-amber-200 bg-amber-50/20' : 'border-slate-100'}`}>
                             <div className="flex-1 min-w-0 pr-4">
-                                <div className="flex items-center gap-2 mb-1">
+                                <div className="flex items-center gap-2 mb-1 flex-wrap">
                                     <p className="text-xs font-black text-slate-800 uppercase truncate">{d.name}</p>
-                                    <span className={`text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase ${d.maintenanceType === 'HOURS' ? 'bg-blue-50 text-blue-600' : 'bg-purple-50 text-purple-600'}`}>
-                                        {d.maintenanceType === 'DATE' ? 'Calendario' : 'Horas'}
+                                    <span className={`text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase ${!isDate ? 'bg-blue-50 text-blue-600' : 'bg-purple-50 text-purple-600'}`}>
+                                        {isDate ? 'Calendario' : 'Horas'}
                                     </span>
+                                    {!isDate ? (
+                                        <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-lg border ${isOverdue ? 'bg-red-100 text-red-700 border-red-200' : isWarning ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                                            {isOverdue ? `Restantes: ${remainingHours}h (VENCIDO)` : isWarning ? `Restantes: ${remainingHours}h (Preaviso)` : `Restantes: ${remainingHours}h`}
+                                        </span>
+                                    ) : remainingDays !== null && (
+                                        <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-lg border ${isOverdue ? 'bg-red-100 text-red-700 border-red-200' : isWarning ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                                            {isOverdue ? `VENCIDO (${remainingDays} días)` : `Restantes: ${remainingDays} días`}
+                                        </span>
+                                    )}
                                 </div>
                                 <p className="text-[9px] text-slate-500 uppercase font-bold tracking-tight">
-                                    {d.maintenanceType === 'DATE' ? 
-                                        `Cada ${d.intervalMonths} meses (Vence: ${d.nextDate ? new Date(d.nextDate).toLocaleDateString() : 'N/A'})` : 
-                                        `Cada ${d.intervalHours}h (Aviso a -${d.warningHours}h)`
+                                    {isDate ? 
+                                        `Cada ${d.intervalMonths} meses • Vence: ${d.nextDate ? new Date(d.nextDate).toLocaleDateString() : 'N/A'}` : 
+                                        `Cada ${intervalHours}h (Aviso a -${d.warningHours || 0}h) • Último: ${lastHours}h • Próximo: ${nextDueHours}h`
                                     }
                                 </p>
                                 {d.tasks && (
@@ -456,7 +503,8 @@ export const EditMachineForm: React.FC<Props> = ({ machine: initialMachine, onBa
                                 </button>
                             </div>
                         </div>
-                    ))}
+                        );
+                    })}
                     {machine.maintenanceDefs.length === 0 && (
                         <div className="p-8 text-center text-slate-300 border-2 border-dashed rounded-2xl">
                             <Calendar size={32} className="mx-auto mb-2 opacity-20"/>
