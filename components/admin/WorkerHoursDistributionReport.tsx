@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getWorkers, getAllPersonalReportsByRange, getAllMachines, getCostCenters } from '../../services/db';
+import { getWorkers, getAllPersonalReportsByRange, getAllMachines, getCostCenters, updatePersonalReport, deletePersonalReport, toLocalDateString } from '../../services/db';
 import { Worker, PersonalReport, Machine, CostCenter } from '../../types';
-import { ArrowLeft, Loader2, Calendar, Printer, User, Clock, Factory, Truck, FileSpreadsheet, Upload, CheckCircle2, Sigma, TableProperties, Play, Download, Eye, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Printer, User, Clock, FileSpreadsheet, Upload, CheckCircle2, TableProperties, Play, Download, Eye, X, ChevronDown, ChevronRight, Edit2, Save, Trash2, Calendar } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 interface Props {
@@ -43,6 +43,7 @@ interface GroupedData {
             ratio: number;
             lineSalary: number;
             lineSS: number;
+            reports: PersonalReport[];
         }[];
     }[];
 }
@@ -79,6 +80,9 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
     
     const [isExecuted, setIsExecuted] = useState(false);
     const [showTables, setShowTables] = useState(false);
+    const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
+    const [editingPersonal, setEditingPersonal] = useState<PersonalReport | null>(null);
+    const [savingEdit, setSavingEdit] = useState(false);
 
     useEffect(() => {
         loadData();
@@ -220,10 +224,11 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
             let machineEntry = centerGroup.machines.find(m => m.machineId === machineId);
 
             if (!machineEntry) {
-                machineEntry = { machineId, machineName, hours: 0, ratio: 0, lineSalary: 0, lineSS: 0 };
+                machineEntry = { machineId, machineName, hours: 0, ratio: 0, lineSalary: 0, lineSS: 0, reports: [] };
                 centerGroup.machines.push(machineEntry);
             }
             machineEntry.hours += r.hours;
+            machineEntry.reports.push(r);
         });
 
         Object.entries(excelCosts).forEach(([normKey, data]) => {
@@ -241,7 +246,7 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
                     salary640: data.salary640, ss642: data.ss642, isAdmon: true,
                     centers: [{
                         centerId: 'admon_center', centerName: 'ADMON',
-                        machines: [{ machineId: 'office', machineName: 'ADMON', hours: 0, ratio: 1, lineSalary: data.salary640, lineSS: data.ss642 }]
+                        machines: [{ machineId: 'office', machineName: 'ADMON', hours: 0, ratio: 1, lineSalary: data.salary640, lineSS: data.ss642, reports: [] }]
                     }]
                 };
             }
@@ -251,6 +256,7 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
         finalData.forEach(worker => {
             worker.centers.forEach(center => {
                 center.machines.forEach(machine => {
+                    machine.reports.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
                     if (worker.totalWorkerHours > 0) {
                         machine.ratio = Number((machine.hours / worker.totalWorkerHours).toFixed(4));
                         machine.lineSalary = Number((worker.salary640 * machine.ratio).toFixed(2));
@@ -261,6 +267,54 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
         });
         return finalData;
     }, [reports, workers, excelCosts, allMachines, allCenters]);
+
+    const isMobileCenter = (centerId?: string) => {
+        if (!centerId) return false;
+        const c = allCenters.find(center => center.id === centerId);
+        if (!c) return false;
+        const name = (c.name || '').toLowerCase();
+        const code = (c.companyCode || '').toLowerCase();
+        return name.includes('móvil') || name.includes('movil') || code === 'pm' || code === 'mov' || code === 'mm';
+    };
+
+    const isMobileMachine = (m: Machine) => {
+        if (isMobileCenter(m.costCenterId)) return true;
+        if (m.transportExpenses) return true;
+        const mName = (m.name || '').toLowerCase();
+        return mName.includes('móvil') || mName.includes('movil');
+    };
+
+    const handleSavePersonalEdit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingPersonal) return;
+        setSavingEdit(true);
+        try {
+            await updatePersonalReport(editingPersonal.id, {
+                ...editingPersonal,
+                date: new Date(editingPersonal.date)
+            });
+            setEditingPersonal(null);
+            await loadData();
+        } catch (err) {
+            alert("Error al guardar cambios del operario.");
+        } finally {
+            setSavingEdit(false);
+        }
+    };
+
+    const handleDeletePersonal = async (id: string) => {
+        if (!confirm("¿Desea borrar permanentemente este parte de trabajo personal?")) return;
+        setSavingEdit(true);
+        try {
+            await deletePersonalReport(id);
+            setEditingPersonal(null);
+            await loadData();
+        } catch (err) {
+            alert("Error al eliminar el parte.");
+        } finally {
+            setSavingEdit(false);
+        }
+    };
 
     const summaryByUnit = useMemo(() => {
         const unitsMap: Record<string, SummaryUnit> = {};
@@ -499,18 +553,93 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
                                             <td className="p-3 border border-slate-200 text-center font-black text-slate-800">{worker.salary640.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
                                             <td className="p-3 border border-slate-200 text-center font-black text-slate-800">{worker.ss642.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
                                         </tr>
-                                        {worker.centers.map(center => center.machines.map(machine => (
-                                            <tr key={`${center.centerId}-${machine.machineId}`} className="hover:bg-slate-50/50">
-                                                <td className="p-2 pl-10 border border-slate-100 text-slate-600 text-[10px]">
-                                                    <div className="font-bold">{machine.machineName}</div>
-                                                    <div className="text-[8px] text-slate-400 uppercase font-black">{center.centerName}</div>
-                                                </td>
-                                                <td className="p-2 border border-slate-100 text-center text-[10px]">{machine.hours}h</td>
-                                                <td className="p-2 border border-slate-100 text-center text-[10px]">{machine.ratio.toFixed(4)}</td>
-                                                <td className="p-2 border border-slate-100 text-center text-[10px] font-black text-green-700">{machine.lineSalary.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
-                                                <td className="p-2 border border-slate-100 text-center text-[10px] font-black text-indigo-700">{machine.lineSS.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
-                                            </tr>
-                                        )))}
+                                        {worker.centers.map(center => center.machines.map(machine => {
+                                            const rowKey = `${worker.workerId}::${center.centerId}::${machine.machineId}`;
+                                            const hasReports = machine.reports.length > 0;
+                                            const isExpanded = expandedRowKey === rowKey;
+
+                                            return (
+                                                <React.Fragment key={`${center.centerId}-${machine.machineId}`}>
+                                                    <tr
+                                                        onClick={() => hasReports && setExpandedRowKey(isExpanded ? null : rowKey)}
+                                                        className={`${hasReports ? 'cursor-pointer hover:bg-blue-50/70 transition-colors' : 'hover:bg-slate-50/50'} ${isExpanded ? 'bg-blue-50/60' : ''}`}
+                                                        title={hasReports ? 'Pinche para ver o modificar los partes diarios de esta línea' : undefined}
+                                                    >
+                                                        <td className="p-2 pl-8 border border-slate-100 text-slate-600 text-[10px]">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <div>
+                                                                    <div className="font-bold flex items-center gap-1.5">
+                                                                        {hasReports && (
+                                                                            <span className="no-print text-blue-600 inline-flex items-center">
+                                                                                {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                                                            </span>
+                                                                        )}
+                                                                        <span>{machine.machineName}</span>
+                                                                    </div>
+                                                                    <div className="text-[8px] text-slate-400 uppercase font-black pl-0.5">{center.centerName}</div>
+                                                                </div>
+                                                                {hasReports && (
+                                                                    <span className="no-print text-[9px] font-black bg-blue-100/80 text-blue-700 px-2 py-0.5 rounded-full shrink-0">
+                                                                        {machine.reports.length} {machine.reports.length === 1 ? 'día' : 'días'}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2 border border-slate-100 text-center text-[10px]">{machine.hours}h</td>
+                                                        <td className="p-2 border border-slate-100 text-center text-[10px]">{machine.ratio.toFixed(4)}</td>
+                                                        <td className="p-2 border border-slate-100 text-center text-[10px] font-black text-green-700">{machine.lineSalary.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
+                                                        <td className="p-2 border border-slate-100 text-center text-[10px] font-black text-indigo-700">{machine.lineSS.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €</td>
+                                                    </tr>
+                                                    {isExpanded && hasReports && (
+                                                        <tr className="no-print bg-slate-50/95">
+                                                            <td colSpan={5} className="p-3 pl-10 border border-blue-100">
+                                                                <div className="bg-white border border-blue-200 rounded-xl p-3 space-y-2 shadow-sm">
+                                                                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                                                        <span className="text-[10px] font-black text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
+                                                                            <Calendar size={13} className="text-blue-600" />
+                                                                            Partes diarios registrados ({machine.reports.length})
+                                                                        </span>
+                                                                        <span className="text-[10px] font-bold text-slate-400">
+                                                                            Pulse modificar para corregir fecha, centro, máquina o horas
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="divide-y divide-slate-100">
+                                                                        {machine.reports.map(rep => {
+                                                                            const repDate = new Date(rep.date);
+                                                                            return (
+                                                                                <div key={rep.id} className="py-2 flex items-center justify-between gap-3 hover:bg-slate-50/80 px-2 rounded-lg transition-colors">
+                                                                                    <div className="flex items-center gap-3 flex-wrap">
+                                                                                        <span className="text-xs font-black text-slate-800 font-mono bg-slate-100 px-2 py-1 rounded-md">
+                                                                                            {repDate.toLocaleDateString('es-ES', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}
+                                                                                        </span>
+                                                                                        <span className="text-xs font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                                                                                            {rep.hours}h
+                                                                                        </span>
+                                                                                        <span className="text-[11px] text-slate-600 font-bold">
+                                                                                            {center.centerName} • {machine.machineName}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            setEditingPersonal(rep);
+                                                                                        }}
+                                                                                        className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-[10px] font-black uppercase flex items-center gap-1.5 shadow-sm transition-all shrink-0"
+                                                                                    >
+                                                                                        <Edit2 size={12} /> Modificar
+                                                                                    </button>
+                                                                                </div>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </React.Fragment>
+                                            );
+                                        }))}
                                     </React.Fragment>
                                 ))}
                             </tbody>
@@ -563,6 +692,93 @@ export const WorkerHoursDistributionReport: React.FC<Props> = ({ onBack }) => {
                 <div className="py-40 flex flex-col items-center justify-center text-slate-400">
                     <Loader2 className="animate-spin mb-4 text-blue-500" size={48} />
                     <p className="font-black uppercase text-xs tracking-widest">Calculando y ajustando repartos...</p>
+                </div>
+            )}
+
+            {/* MODAL DE EDICIÓN PERSONAL (MISMO QUE AUDITORÍA DE PARTES) */}
+            {editingPersonal && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-in fade-in duration-200 no-print">
+                    <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
+                        <div className="bg-green-600 text-white p-5 flex justify-between items-center">
+                            <h4 className="font-bold flex items-center gap-2"><Clock size={20}/> Corregir Parte de Trabajo</h4>
+                            <button type="button" onClick={() => setEditingPersonal(null)} className="p-1 hover:bg-green-500 rounded-lg transition-colors"><X size={24}/></button>
+                        </div>
+                        <form onSubmit={handleSavePersonalEdit} className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">Fecha</label>
+                                <input 
+                                    type="date" 
+                                    value={toLocalDateString(editingPersonal.date)}
+                                    onChange={e => e.target.value && setEditingPersonal({...editingPersonal, date: new Date(`${e.target.value}T12:00:00`)})}
+                                    className="w-full p-3 border rounded-xl font-bold bg-slate-50"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">Centro de Trabajo</label>
+                                <select 
+                                    value={editingPersonal.costCenterId || ''}
+                                    onChange={e => {
+                                        const newCenterId = e.target.value;
+                                        const currentMac = allMachines.find(m => m.id === editingPersonal.machineId);
+                                        const isValid = currentMac && (
+                                            currentMac.costCenterId === newCenterId || isMobileMachine(currentMac)
+                                        );
+                                        setEditingPersonal({
+                                            ...editingPersonal, 
+                                            costCenterId: newCenterId,
+                                            machineId: isValid ? editingPersonal.machineId : ''
+                                        });
+                                    }}
+                                    className="w-full p-3 border rounded-xl font-bold bg-slate-50"
+                                >
+                                    <option value="">-- Seleccionar Centro --</option>
+                                    {allCenters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">Máquina / Tajo</label>
+                                <select 
+                                    value={editingPersonal.machineId || ''}
+                                    onChange={e => setEditingPersonal({...editingPersonal, machineId: e.target.value})}
+                                    className="w-full p-3 border rounded-xl font-bold bg-slate-50"
+                                >
+                                    <option value="">-- General / Sin asignar --</option>
+                                    {allMachines
+                                        .filter(m => m.activo !== false || m.id === editingPersonal.machineId)
+                                        .filter(m => {
+                                            if (!editingPersonal.costCenterId) return true;
+                                            return m.costCenterId === editingPersonal.costCenterId || isMobileMachine(m);
+                                        })
+                                        .map(m => (
+                                            <option key={m.id} value={m.id}>
+                                                {m.companyCode ? `[${m.companyCode}] ` : ''}{m.name}
+                                            </option>
+                                        ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">Horas Trabajadas</label>
+                                <input 
+                                    type="number" step="0.5" 
+                                    value={editingPersonal.hours}
+                                    onChange={e => setEditingPersonal({...editingPersonal, hours: Number(e.target.value)})}
+                                    className="w-full p-4 border rounded-2xl font-black text-2xl text-center bg-slate-50 focus:bg-white focus:ring-2 focus:ring-green-500 transition-all outline-none"
+                                />
+                            </div>
+
+                            <div className="flex gap-2 pt-2">
+                                <button type="button" onClick={() => handleDeletePersonal(editingPersonal.id)} disabled={savingEdit} className="flex-1 py-4 bg-red-50 text-red-600 rounded-2xl font-black uppercase text-xs tracking-widest flex items-center justify-center gap-2 hover:bg-red-100 transition-all">
+                                    <Trash2 size={16}/> Borrar
+                                </button>
+                                <button type="submit" disabled={savingEdit} className="flex-[2] py-4 bg-green-600 text-white rounded-2xl font-black uppercase tracking-widest shadow-xl flex items-center justify-center gap-2 hover:bg-green-700 transition-all">
+                                    {savingEdit ? <Loader2 className="animate-spin" size={20}/> : <Save size={16}/>} Guardar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
                 </div>
             )}
         </div>
