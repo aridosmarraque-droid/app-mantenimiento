@@ -494,7 +494,7 @@ const App: React.FC = () => {
             {selectedAction === 'LEVELS' && <LevelsForm machine={selectedContext.machine} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
             {selectedAction === 'BREAKDOWN' && <BreakdownForm machine={selectedContext.machine} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
             {selectedAction === 'MAINTENANCE' && <MaintenanceForm machine={selectedContext.machine} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
-            {selectedAction === 'SCHEDULED' && <ScheduledMaintenanceForm machine={selectedContext.machine} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
+            {selectedAction === 'SCHEDULED' && <ScheduledMaintenanceForm machine={selectedContext.machine} isAdmin={isUserAdmin} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
             {selectedAction === 'REFUELING' && <RefuelingForm machine={selectedContext.machine} onSubmit={handleFormSubmit} onCancel={() => setViewState(ViewState.ACTION_MENU)}/>}
           </div>
         )}
@@ -528,7 +528,7 @@ const App: React.FC = () => {
         {viewState === ViewState.ADMIN_FLUID_REPORT && <FluidReportViewer onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ADMIN_WHATSAPP_CONFIG && <WhatsAppConfig onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ADMIN_DIAGNOSTICS && <DatabaseDiagnostics onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
-        {viewState === ViewState.ADMIN_MAINTENANCE_REPORT && <ScheduledMaintenanceReport onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+        {viewState === ViewState.ADMIN_MAINTENANCE_REPORT && <ScheduledMaintenanceReport currentUser={currentUser} onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ADMIN_MAINTENANCE_RESPONSIBLES && <MaintenanceResponsiblesReport onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ENGINEER_DASHBOARD && <EngineerDashboard onBack={navigateBack} />}
         
