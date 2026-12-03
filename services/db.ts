@@ -1172,8 +1172,8 @@ export const updatePersonalReport = async (id: string, r: Partial<PersonalReport
     const p: any = {};
     if (r.date) p.fecha = toLocalDateString(r.date);
     if (r.hours !== undefined) p.horas = r.hours;
-    if (r.costCenterId !== undefined) p.centro_id = r.costCenterId;
-    if (r.machineId !== undefined) p.maquina_id = r.machineId;
+    if (r.costCenterId !== undefined) p.centro_id = r.costCenterId || null;
+    if (r.machineId !== undefined) p.maquina_id = r.machineId || null;
 
     const { error } = await supabase.from('partes_trabajo').update(p).eq('id', id);
     if (error) throw error;
