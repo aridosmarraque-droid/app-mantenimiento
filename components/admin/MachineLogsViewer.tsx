@@ -192,14 +192,24 @@ export const MachineLogsViewer: React.FC<Props> = ({ onBack }) => {
                         {log.materials && <div className="text-xs text-slate-500 mt-2 bg-slate-50 p-2 rounded italic">Materiales: {log.materials}</div>}
                     </div>
                 );
-            case 'SCHEDULED':
+            case 'SCHEDULED': {
+                const desc = log.description || '';
+                const isOmitted = desc.includes('OMITIDO POR EL ADMINISTRADOR');
+                const isAdvanced = desc.includes('ADELANTADO POR EL ADMINISTRADOR');
                 return (
                     <div className="text-sm">
-                         <div className="font-bold text-purple-700 uppercase text-[10px] mb-1">Mantenimiento Programado Realizado</div>
+                         <div className={`font-bold uppercase text-[10px] mb-1 ${isOmitted ? 'text-rose-700' : isAdvanced ? 'text-indigo-700' : 'text-purple-700'}`}>
+                            {isOmitted
+                                ? 'Mantenimiento Programado — No Realizado (Omitido por Administrador)'
+                                : isAdvanced
+                                    ? 'Mantenimiento Programado — Adelantado por Administrador'
+                                    : 'Mantenimiento Programado Realizado'}
+                         </div>
                          <div className="text-slate-800 font-bold">{log.description || 'Definición de sistema'}</div>
                          {log.materials && <div className="text-xs text-slate-500 mt-2 bg-slate-50 p-2 rounded italic">Materiales: {log.materials}</div>}
                     </div>
                 );
+            }
             case 'REFUELING':
                 return (
                     <div className="text-lg font-black text-green-700 flex items-center gap-2">
@@ -386,7 +396,7 @@ export const MachineLogsViewer: React.FC<Props> = ({ onBack }) => {
                                                 {renderLogDetails(log)}
                                             </div>
                                             <div className="mt-3 flex justify-between items-center text-[8px] font-bold text-slate-300 uppercase">
-                                                <span>Realizado por: {getProviderName(log.repairerId || '')}</span>
+                                                <span>{log.description?.includes('OMITIDO POR EL ADMINISTRADOR') ? 'Omitido por: Administrador' : `Realizado por: ${getProviderName(log.repairerId || '')}`}</span>
                                                 <span className="font-mono opacity-50">Ref: {log.id.substring(0, 12)}</span>
                                             </div>
                                         </div>
