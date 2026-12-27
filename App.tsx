@@ -13,6 +13,7 @@ import { checkPRLThresholds } from './services/notifications';
 import { getQueue } from './services/offlineQueue';
 import { sendCPTriggerEmails } from './services/cpReportEmails';
 import { checkAndSendMonthlyFleetReports } from './services/automation';
+import { setReliabilitySession, clearReliabilitySession } from './services/reliabilityDb';
 
 // Iconos
 import { 
@@ -21,7 +22,8 @@ import {
   SearchCheck, LayoutGrid, ChevronDown, ChevronUp, Fuel, 
   Database, Users, Wrench, Droplet, MessageSquare, Loader2, 
   FileText, BarChart3, CalendarClock, Coins, Clock, Calculator, 
-  Plus, Search, ArrowLeft, Printer, Play, User, ShieldCheck
+  Plus, Search, ArrowLeft, Printer, Play, User, ShieldCheck,
+  Activity, ClipboardCheck, Target, Droplets
 } from 'lucide-react';
 
 /* --- COMPONENTES DE USUARIO Y MANTENIMIENTO --- */
@@ -67,6 +69,11 @@ import { SpecificCostRulesManager } from './components/admin/SpecificCostRulesMa
 import { FuelCostDistributionReport } from './components/admin/FuelCostDistributionReport';
 import { MaintenanceResponsiblesReport } from './components/admin/MaintenanceResponsiblesReport';
 import { EngineerDashboard } from './components/engineer/EngineerDashboard';
+import { ReliabilityDashboard } from './components/admin/ReliabilityDashboard';
+import { ReliabilityInspections } from './components/admin/ReliabilityInspections';
+import { ContinuousImprovementPlan } from './components/admin/ContinuousImprovementPlan';
+import { FluidAnomaliesDashboard } from './components/admin/FluidAnomaliesDashboard';
+import { DataQualityDashboard } from './components/admin/DataQualityDashboard';
 
 enum ViewState {
   LOGIN,
@@ -101,10 +108,15 @@ enum ViewState {
   ADMIN_SPECIFIC_COSTS,
   ADMIN_FUEL_RATIO_DISTRIBUTION,
   ADMIN_MAINTENANCE_RESPONSIBLES,
+  ADMIN_RELIABILITY_DASHBOARD,
+  ADMIN_RELIABILITY_INSPECTIONS,
+  ADMIN_IMPROVEMENT_PLAN,
+  ADMIN_FLUID_ANOMALIES,
+  ADMIN_DATA_QUALITY,
   ENGINEER_DASHBOARD
 }
 
-type MenuCategory = 'datos' | 'produccion' | 'costes' | 'informes' | 'config' | null;
+type MenuCategory = 'datos' | 'produccion' | 'costes' | 'fiabilidad' | 'informes' | 'config' | null;
 
 const App: React.FC = () => {
   const [viewState, setViewState] = useState<ViewState>(ViewState.LOGIN);
@@ -148,17 +160,19 @@ const App: React.FC = () => {
     }
   }, [isOnline, currentUser]);
 
-  const handleLogin = (worker: Worker) => {
+  const handleLogin = (worker: Worker, pin: string) => {
+    setReliabilitySession(worker.id, pin, worker.role);
     setCurrentUser(worker);
     const role = worker.role?.toLowerCase();
-    if (role === 'admin') setViewState(ViewState.CONTEXT_SELECTION);
+    if (role === 'admin' || role === 'superadmin') setViewState(ViewState.CONTEXT_SELECTION);
     else if (role === 'cp') setViewState(ViewState.CP_SELECTION);
     else if (role === 'cr') setViewState(ViewState.CR_SELECTION);
     else if (role === 'ingeniero' || role === 'prevencion') setViewState(ViewState.ENGINEER_DASHBOARD);
     else setViewState(ViewState.WORKER_SELECTION);
   };
 
-  const handleLogout = () => { 
+  const handleLogout = () => {
+    clearReliabilitySession();
     setCurrentUser(null); 
     setViewState(ViewState.LOGIN); 
     setIsMenuOpen(false); 
@@ -190,7 +204,17 @@ const App: React.FC = () => {
     else setViewState(ViewState.WORKER_SELECTION);
   };
 
-  const isUserAdmin = currentUser?.role?.toLowerCase() === 'admin';
+  const isUserAdmin =
+    currentUser?.role?.toLowerCase() === 'admin' ||
+    currentUser?.role?.toLowerCase() === 'superadmin';
+
+  const isWideAnalyticalView =
+    viewState === ViewState.ADMIN_RELIABILITY_DASHBOARD ||
+    viewState === ViewState.ADMIN_PRODUCTION_DASHBOARD ||
+    viewState === ViewState.ADMIN_RELIABILITY_INSPECTIONS ||
+    viewState === ViewState.ADMIN_IMPROVEMENT_PLAN ||
+    viewState === ViewState.ADMIN_FLUID_ANOMALIES ||
+    viewState === ViewState.ADMIN_DATA_QUALITY;
 
   // --- HANDLERS DE PERSISTENCIA ---
 
@@ -299,7 +323,7 @@ const App: React.FC = () => {
   if (viewState === ViewState.LOGIN) return <Login onLogin={handleLogin} />;
 
   return (
-    <div className="min-h-screen flex flex-col max-w-lg mx-auto bg-slate-50 shadow-xl relative overflow-x-hidden print:max-w-none print:bg-white print:p-0">
+    <div className={`min-h-screen flex flex-col ${isWideAnalyticalView ? 'max-w-6xl' : 'max-w-lg'} mx-auto bg-slate-50 shadow-xl relative overflow-x-hidden print:max-w-none print:bg-white print:p-0 transition-[max-width] duration-200`}>
       <header className="bg-slate-800 text-white shadow-lg sticky top-0 z-20 print:hidden">
         {(!isOnline || pendingItems > 0) && (
           <div className={`text-white text-[10px] text-center p-2 font-black uppercase flex items-center justify-between px-4 ${isOnline ? 'bg-orange-500' : 'bg-red-600'}`}>
@@ -382,6 +406,26 @@ const App: React.FC = () => {
               )}
             </div>
 
+            {/* CATEGORÍA: FIABILIDAD Y MEJORA */}
+            <div className="border-b border-slate-100">
+              <button onClick={() => setOpenCategory(openCategory === 'fiabilidad' ? null : 'fiabilidad')} className={`w-full px-5 py-4 flex items-center justify-between transition-colors ${openCategory === 'fiabilidad' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}`}>
+                <div className="flex items-center gap-3">
+                  <Activity className={`w-5 h-5 ${openCategory === 'fiabilidad' ? 'text-red-400' : 'text-red-600'}`} />
+                  <span className="text-xs font-black uppercase tracking-tight">Fiabilidad y Mejora</span>
+                </div>
+                {openCategory === 'fiabilidad' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {openCategory === 'fiabilidad' && (
+                <div className="bg-slate-50 divide-y divide-slate-100">
+                  <button onClick={() => { setViewState(ViewState.ADMIN_RELIABILITY_DASHBOARD); setIsMenuOpen(false); }} className="w-full text-left pl-14 py-3 text-xs font-black text-red-700 hover:bg-white flex items-center gap-2"><Activity size={14} /> Fiabilidad y Mantenimiento</button>
+                  <button onClick={() => { setViewState(ViewState.ADMIN_RELIABILITY_INSPECTIONS); setIsMenuOpen(false); }} className="w-full text-left pl-14 py-3 text-xs font-bold text-slate-700 hover:bg-white flex items-center gap-2"><ClipboardCheck size={14} className="text-emerald-600" /> Inspecciones de Fiabilidad</button>
+                  <button onClick={() => { setViewState(ViewState.ADMIN_IMPROVEMENT_PLAN); setIsMenuOpen(false); }} className="w-full text-left pl-14 py-3 text-xs font-bold text-slate-700 hover:bg-white flex items-center gap-2"><Target size={14} className="text-indigo-600" /> Plan de Mejora Continua</button>
+                  <button onClick={() => { setViewState(ViewState.ADMIN_FLUID_ANOMALIES); setIsMenuOpen(false); }} className="w-full text-left pl-14 py-3 text-xs font-bold text-slate-700 hover:bg-white flex items-center gap-2"><Droplets size={14} className="text-sky-600" /> Consumos Anormales Fluidos</button>
+                  <button onClick={() => { setViewState(ViewState.ADMIN_DATA_QUALITY); setIsMenuOpen(false); }} className="w-full text-left pl-14 py-3 text-xs font-bold text-slate-700 hover:bg-white flex items-center gap-2"><ShieldCheck size={14} className="text-teal-600" /> Calidad de los Datos</button>
+                </div>
+              )}
+            </div>
+
             {/* CATEGORÍA: INFORMES Y AUDITORÍA */}
             <div className="border-b border-slate-100">
               <button onClick={() => setOpenCategory(openCategory === 'informes' ? null : 'informes')} className={`w-full px-5 py-4 flex items-center justify-between transition-colors ${openCategory === 'informes' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}`}>
@@ -434,7 +478,7 @@ const App: React.FC = () => {
       
       {isMenuOpen && <div className="fixed inset-0 bg-slate-900/60 z-10 backdrop-blur-sm print:hidden" onClick={() => setIsMenuOpen(false)}></div>}
 
-      <main className="flex-1 p-4 overflow-y-auto print:overflow-visible print:p-0">
+      <main className={`flex-1 ${isWideAnalyticalView ? 'p-0' : 'p-4'} overflow-y-auto print:overflow-visible print:p-0`}>
         {successMsg && (
           <div className="flex flex-col items-center justify-center h-full text-green-600 animate-in zoom-in-95 duration-300 absolute inset-0 bg-white/95 z-50">
             <CheckCircle2 className="w-20 h-20 mb-6" />
@@ -537,6 +581,13 @@ const App: React.FC = () => {
         {viewState === ViewState.ADMIN_COST_DISTRIBUTION && <CostDistributionReport onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ADMIN_FUEL_RATIO_DISTRIBUTION && <FuelCostDistributionReport onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
         {viewState === ViewState.ADMIN_WORKER_HOURS_DISTRIBUTION && <WorkerHoursDistributionReport onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+
+        {/* Fiabilidad, Inspecciones, Mejora Continua y Calidad de Datos */}
+        {viewState === ViewState.ADMIN_RELIABILITY_DASHBOARD && <ReliabilityDashboard currentUser={currentUser} onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+        {viewState === ViewState.ADMIN_RELIABILITY_INSPECTIONS && currentUser && <ReliabilityInspections currentWorker={currentUser} onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+        {viewState === ViewState.ADMIN_IMPROVEMENT_PLAN && <ContinuousImprovementPlan onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+        {viewState === ViewState.ADMIN_FLUID_ANOMALIES && <FluidAnomaliesDashboard onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
+        {viewState === ViewState.ADMIN_DATA_QUALITY && <DataQualityDashboard onBack={() => setViewState(ViewState.CONTEXT_SELECTION)} />}
       </main>
     </div>
   );
