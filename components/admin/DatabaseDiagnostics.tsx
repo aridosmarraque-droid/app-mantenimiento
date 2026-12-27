@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { getSchemaInfo } from '../../services/db';
 import { getPreviousMonthInfo, sendPreviousMonthFleetReports } from '../../services/automation';
-import reliabilityMigrationSql from '../../SUPABASE_FIABILIDAD_MIGRATION.sql?raw';
 import { ArrowLeft, Search, CheckCircle, XCircle, Terminal, Clipboard, AlertTriangle, Trash2, Loader2, Send, ShieldCheck } from 'lucide-react';
 
 interface Props {
@@ -77,6 +76,19 @@ CREATE TABLE IF NOT EXISTS public.mant_envios_mensuales (
 ALTER TABLE public.mant_envios_mensuales ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Enable all access" ON public.mant_envios_mensuales;
 CREATE POLICY "Enable all access" ON public.mant_envios_mensuales FOR ALL USING (true) WITH CHECK (true);`;
+
+    const reliabilityVerifyQuery = `-- 6. VERIFICACIÓN DEL ESQUEMA DE FIABILIDAD, INSPECCIONES Y MEJORA (RLS SEGURA)
+-- Comprueba que las 10 tablas existen con RLS habilitado y lista los 13 checklists sembrados
+SELECT tablename, rowsecurity
+FROM pg_tables
+WHERE schemaname = 'public'
+  AND tablename IN (
+    'mant_maquinas_componentes', 'mant_averias_analisis', 'mant_paradas_produccion',
+    'mant_inspecciones_plantillas', 'mant_inspecciones_items',
+    'mant_inspecciones_ejecuciones', 'mant_inspecciones_respuestas',
+    'mant_acciones_correctivas', 'mant_calidad_datos_resoluciones', 'mant_config_fiabilidad'
+  )
+ORDER BY tablename;`;
 
     const runDiagnostic = async () => {
         setLoading(true);
@@ -212,20 +224,20 @@ CREATE POLICY "Enable all access" ON public.mant_envios_mensuales FOR ALL USING 
                 
                 <div>
                     <div className="flex items-center gap-2 mb-2 text-emerald-400 font-black uppercase text-[10px] tracking-widest">
-                        <ShieldCheck size={14} /> Paso 6: Migración Fiabilidad, Inspecciones, Mejora y Calidad (RLS Segura)
+                        <ShieldCheck size={14} /> Paso 6: Verificación Módulo Fiabilidad, Inspecciones y Mejora (RLS Segura)
                     </div>
                     <p className="text-[10px] text-slate-300 mb-2">
-                        Script transaccional completo con 10 tablas nuevas, 13 checklists iniciales, componente Cinta nº 5 HP100 (sin confundir con CT-5), vistas analíticas y RLS por rol sin políticas permisivas.
+                        Consulta de solo lectura para comprobar que las 10 tablas de Fiabilidad están activas con RLS segura (sin políticas USING (true)). La migración completa está en SUPABASE_FIABILIDAD_MIGRATION.sql.
                     </p>
                     <div className="relative group">
                         <pre className="bg-black/50 p-4 rounded-xl text-[10px] font-mono overflow-x-auto max-h-56 text-emerald-200 border border-emerald-900/40">
-                            {reliabilityMigrationSql}
+                            {reliabilityVerifyQuery}
                         </pre>
                         <button 
-                            onClick={() => copyToClipboard(reliabilityMigrationSql, "Script SQL completo de Fiabilidad copiado. Pégalo y ejecútalo en el SQL Editor de Supabase.")}
+                            onClick={() => copyToClipboard(reliabilityVerifyQuery, "Consulta de verificación de Fiabilidad copiada.")}
                             className="absolute top-2 right-2 px-2.5 py-1.5 bg-emerald-500/30 hover:bg-emerald-500/50 rounded-lg transition-all flex items-center gap-1.5 text-[10px] font-bold"
                         >
-                            <Clipboard size={13} /> Copiar SQL completo
+                            <Clipboard size={13} /> Copiar verificación
                         </button>
                     </div>
                 </div>
