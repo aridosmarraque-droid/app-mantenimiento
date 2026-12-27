@@ -1,5 +1,5 @@
-import { getCPReportsByRange, getCPWeeklyPlan, getMachineLogs, getAllOperationLogsByRange, getAllMachines } from './db';
-import { CPDailyReport, CPWeeklyPlan, OperationLog, Machine } from '../types';
+import { getCPReportsByRange, getCRReportsByRange, getCPWeeklyPlan, getCPWeeklyPlansByRange, getMachineLogs, getAllOperationLogsByRange, getAllMachines } from './db';
+import { CPDailyReport, CRDailyReport, CPWeeklyPlan, OperationLog, Machine } from '../types';
 
 export interface ProductionStat {
     period: string;
@@ -161,6 +161,241 @@ export const getPerformanceDashboardStats = async (baseDate: Date = new Date()):
         weekly: comparePeriods(wCurr, wPrev),
         monthly: comparePeriods(mCurr, mPrev),
         yearly: comparePeriods(yCurr, yPrev)
+    };
+};
+
+// --- ANALÍTICA EXTENDIDA DE RENDIMIENTO DE PLANTAS (PURA + CANTO RODADO + YoY + EVOLUCIÓN MENSUAL) ---
+
+export interface MonthlyProductionPoint {
+    monthKey: string; // YYYY-MM
+    label: string;
+    plannedHours: number;
+    actualHours: number;
+    diffHours: number;
+    efficiency: number;
+    crusherHours: number;
+    crWashingHours: number;
+    crCrushingHours: number;
+    prevYearEfficiency: number | null;
+}
+
+export interface CRPlantSummary {
+    totalReports: number;
+    washingHours: number;
+    crushingHours: number;
+    daysWithWashing: number;
+    daysWithoutWashing: number; // falta de necesidad productiva vs parada técnica
+    daysWithCrushing: number;
+    daysSilosLlenos: number;
+    daysTechnicalIssueMentioned: number;
+}
+
+export interface ExtendedProductionAnalytics {
+    samePeriodLastYear: {
+        monthly: ProductionComparison;
+        yearlyYTD: ProductionComparison;
+    };
+    monthlyEvolution: MonthlyProductionPoint[];
+    cpReportsRange: CPDailyReport[];
+    crReportsRange: CRDailyReport[];
+    crSummary: CRPlantSummary;
+    cpCrusherTotalHours: number;
+    cpMillsTotalHours: number;
+    cpPlannedTotalHours: number;
+    cpGapHours: number;
+}
+
+const calcPlannedFromMap = (start: Date, end: Date, plansByMonday: Map<string, CPWeeklyPlan>): number => {
+    let total = 0;
+    const iter = startOfDay(start);
+    const e = startOfDay(end);
+    while (iter <= e) {
+        const mondayKey = toISODate(getMondayOfDate(iter));
+        total += getPlannedHoursFromPlan(iter, plansByMonday.get(mondayKey) || null);
+        iter.setDate(iter.getDate() + 1);
+    }
+    return Number(total.toFixed(2));
+};
+
+export const getExtendedProductionAnalytics = async (baseDate: Date = new Date()): Promise<ExtendedProductionAnalytics> => {
+    const today = startOfDay(baseDate);
+    const year = today.getFullYear();
+    const month = today.getMonth();
+
+    // Rango de 12 meses actuales + 12 meses previos para YoY
+    const rangeStart = new Date(year - 1, 0, 1);
+    const rangeEnd = today;
+
+    const firstMonday = toISODate(getMondayOfDate(rangeStart));
+    const lastMonday = toISODate(getMondayOfDate(rangeEnd));
+
+    const [cpAll, crAll, plansAll] = await Promise.all([
+        getCPReportsByRange(rangeStart, rangeEnd),
+        getCRReportsByRange(rangeStart, rangeEnd),
+        getCPWeeklyPlansByRange(firstMonday, lastMonday)
+    ]);
+
+    const plansMap = new Map<string, CPWeeklyPlan>();
+    plansAll.forEach(p => plansMap.set(p.mondayDate, p));
+
+    const sumMills = (list: CPDailyReport[], s: Date, e: Date) => {
+        const sMs = startOfDay(s).getTime();
+        const eMs = startOfDay(e).getTime();
+        return Number(
+            list
+                .filter(r => {
+                    const t = startOfDay(r.date).getTime();
+                    return t >= sMs && t <= eMs;
+                })
+                .reduce((acc, r) => acc + Math.max(0, r.millsEnd - r.millsStart), 0)
+                .toFixed(2)
+        );
+    };
+
+    const sumCrusher = (list: CPDailyReport[], s: Date, e: Date) => {
+        const sMs = startOfDay(s).getTime();
+        const eMs = startOfDay(e).getTime();
+        return Number(
+            list
+                .filter(r => {
+                    const t = startOfDay(r.date).getTime();
+                    return t >= sMs && t <= eMs;
+                })
+                .reduce((acc, r) => acc + Math.max(0, r.crusherEnd - r.crusherStart), 0)
+                .toFixed(2)
+        );
+    };
+
+    const buildStat = (s: Date, e: Date, label: string): ProductionStat => {
+        const actual = sumMills(cpAll, s, e);
+        const planned = calcPlannedFromMap(s, e, plansMap);
+        const eff = planned > 0 ? Number(((actual / planned) * 100).toFixed(1)) : 0;
+        return {
+            period: label,
+            dateLabel: `${s.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' })} al ${e.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' })}`,
+            totalActualHours: actual,
+            totalPlannedHours: planned,
+            efficiency: eff
+        };
+    };
+
+    // Comparación mismo periodo del año anterior (Mes actual MTD vs mismo mes año anterior; Año YTD vs mismo YTD año anterior)
+    const currMonthStart = new Date(year, month, 1);
+    const lastYearMonthStart = new Date(year - 1, month, 1);
+    const lastYearMonthEnd = new Date(year - 1, month, Math.min(today.getDate(), new Date(year - 1, month + 1, 0).getDate()));
+
+    const currYearStart = new Date(year, 0, 1);
+    const lastYearYtdStart = new Date(year - 1, 0, 1);
+    const lastYearYtdEnd = new Date(year - 1, month, Math.min(today.getDate(), new Date(year - 1, month + 1, 0).getDate()));
+
+    const monthlyYoY = comparePeriods(
+        buildStat(currMonthStart, today, 'Mes actual'),
+        buildStat(lastYearMonthStart, lastYearMonthEnd, 'Mismo mes año ant.')
+    );
+
+    const yearlyYoY = comparePeriods(
+        buildStat(currYearStart, today, `YTD ${year}`),
+        buildStat(lastYearYtdStart, lastYearYtdEnd, `YTD ${year - 1}`)
+    );
+
+    // Evolución mensual (últimos 12 meses hasta baseDate)
+    const monthlyEvolution: MonthlyProductionPoint[] = [];
+    for (let i = 11; i >= 0; i--) {
+        const mStart = new Date(year, month - i, 1);
+        const mEndRaw = new Date(year, month - i + 1, 0);
+        const mEnd = mEndRaw > today ? today : mEndRaw;
+        const mKey = `${mStart.getFullYear()}-${String(mStart.getMonth() + 1).padStart(2, '0')}`;
+        const label = mStart.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
+
+        const planned = calcPlannedFromMap(mStart, mEnd, plansMap);
+        const actual = sumMills(cpAll, mStart, mEnd);
+        const crusher = sumCrusher(cpAll, mStart, mEnd);
+        const eff = planned > 0 ? Number(((actual / planned) * 100).toFixed(1)) : 0;
+
+        // Mismo mes del año anterior
+        const prevStart = new Date(mStart.getFullYear() - 1, mStart.getMonth(), 1);
+        const prevEnd = new Date(mStart.getFullYear() - 1, mStart.getMonth() + 1, 0);
+        const prevPlanned = calcPlannedFromMap(prevStart, prevEnd, plansMap);
+        const prevActual = sumMills(cpAll, prevStart, prevEnd);
+        const prevEff = prevPlanned > 0 && prevActual > 0 ? Number(((prevActual / prevPlanned) * 100).toFixed(1)) : null;
+
+        // Canto Rodado en este mes
+        const sMs = startOfDay(mStart).getTime();
+        const eMs = startOfDay(mEnd).getTime();
+        const crMonth = crAll.filter(r => {
+            const t = startOfDay(r.date).getTime();
+            return t >= sMs && t <= eMs;
+        });
+        const crWash = Number(crMonth.reduce((acc, r) => acc + Math.max(0, r.washingEnd - r.washingStart), 0).toFixed(2));
+        const crTrit = Number(crMonth.reduce((acc, r) => acc + Math.max(0, r.trituracion_fin - r.trituracion_inicio), 0).toFixed(2));
+
+        monthlyEvolution.push({
+            monthKey: mKey,
+            label,
+            plannedHours: planned,
+            actualHours: actual,
+            diffHours: Number((actual - planned).toFixed(2)),
+            efficiency: eff,
+            crusherHours: crusher,
+            crWashingHours: crWash,
+            crCrushingHours: crTrit,
+            prevYearEfficiency: prevEff
+        });
+    }
+
+    // Resumen del año en curso para Pura y Canto Rodado
+    const yStartMs = currYearStart.getTime();
+    const cpYear = cpAll.filter(r => startOfDay(r.date).getTime() >= yStartMs);
+    const crYear = crAll.filter(r => startOfDay(r.date).getTime() >= yStartMs);
+
+    const cpCrusherTotalHours = Number(cpYear.reduce((acc, r) => acc + Math.max(0, r.crusherEnd - r.crusherStart), 0).toFixed(2));
+    const cpMillsTotalHours = Number(cpYear.reduce((acc, r) => acc + Math.max(0, r.millsEnd - r.millsStart), 0).toFixed(2));
+    const cpPlannedTotalHours = calcPlannedFromMap(currYearStart, today, plansMap);
+
+    let crWashTotal = 0;
+    let crTritTotal = 0;
+    let daysWithWashing = 0;
+    let daysWithoutWashing = 0;
+    let daysWithCrushing = 0;
+    let daysSilosLlenos = 0;
+    let daysTechnicalIssueMentioned = 0;
+
+    crYear.forEach(r => {
+        const w = Math.max(0, r.washingEnd - r.washingStart);
+        const t = Math.max(0, r.trituracion_fin - r.trituracion_inicio);
+        crWashTotal += w;
+        crTritTotal += t;
+        if (w > 0.05) daysWithWashing++;
+        else daysWithoutWashing++;
+        if (t > 0.05) daysWithCrushing++;
+
+        const txt = `${r.comments || ''} ${r.aiAnalysis || ''}`.toLowerCase();
+        if (/silo.*lleno|silos\s*llenos|tolva\s*llena/.test(txt)) daysSilosLlenos++;
+        if (/aver[ií]a|rotura|correa|reductor|malla|fallo|el[eé]ctric/.test(txt)) daysTechnicalIssueMentioned++;
+    });
+
+    return {
+        samePeriodLastYear: {
+            monthly: monthlyYoY,
+            yearlyYTD: yearlyYoY
+        },
+        monthlyEvolution,
+        cpReportsRange: cpYear,
+        crReportsRange: crYear,
+        crSummary: {
+            totalReports: crYear.length,
+            washingHours: Number(crWashTotal.toFixed(2)),
+            crushingHours: Number(crTritTotal.toFixed(2)),
+            daysWithWashing,
+            daysWithoutWashing,
+            daysWithCrushing,
+            daysSilosLlenos,
+            daysTechnicalIssueMentioned
+        },
+        cpCrusherTotalHours,
+        cpMillsTotalHours,
+        cpPlannedTotalHours,
+        cpGapHours: Number((cpMillsTotalHours - cpPlannedTotalHours).toFixed(2))
     };
 };
 
