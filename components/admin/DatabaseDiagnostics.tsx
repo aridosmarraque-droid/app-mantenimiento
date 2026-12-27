@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { getSchemaInfo } from '../../services/db';
 import { getPreviousMonthInfo, sendPreviousMonthFleetReports } from '../../services/automation';
-import { ArrowLeft, Search, CheckCircle, XCircle, Terminal, Clipboard, AlertTriangle, Trash2, Loader2, Send } from 'lucide-react';
+import reliabilityMigrationSql from '../../SUPABASE_FIABILIDAD_MIGRATION.sql?raw';
+import { ArrowLeft, Search, CheckCircle, XCircle, Terminal, Clipboard, AlertTriangle, Trash2, Loader2, Send, ShieldCheck } from 'lucide-react';
 
 interface Props {
     onBack: () => void;
@@ -34,18 +35,22 @@ WHERE id IN (
     ) t WHERE t.numero_fila > 1
 );`;
 
-    const rlsFixQuery = `-- 3. REPARAR PERMISOS (ERROR 401 / TABLAS VACÍAS)
--- Ejecuta esto en el SQL Editor de Supabase para habilitar acceso a todas las tablas
+    const rlsFixQuery = `-- 3. REPARAR PERMISOS SOLO EN TABLAS LEGACY (NO TOCA TABLAS NUEVAS DE FIABILIDAD)
+-- Las nuevas tablas de Fiabilidad/Inspecciones/Mejora tienen RLS por rol sin USING (true)
 DO $$ 
 DECLARE 
     t text;
 BEGIN
     FOR t IN SELECT table_name FROM information_schema.tables 
              WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+               AND table_name NOT IN (
+                 'mant_maquinas_componentes', 'mant_averias_analisis', 'mant_paradas_produccion',
+                 'mant_inspecciones_plantillas', 'mant_inspecciones_items',
+                 'mant_inspecciones_ejecuciones', 'mant_inspecciones_respuestas',
+                 'mant_acciones_correctivas', 'mant_calidad_datos_resoluciones', 'mant_config_fiabilidad'
+               )
     LOOP
-        -- Habilitar RLS
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
-        -- Crear política de acceso total
         EXECUTE format('DROP POLICY IF EXISTS "Enable all access" ON public.%I', t);
         EXECUTE format('CREATE POLICY "Enable all access" ON public.%I FOR ALL USING (true) WITH CHECK (true)', t);
     END LOOP;
@@ -201,6 +206,26 @@ CREATE POLICY "Enable all access" ON public.mant_envios_mensuales FOR ALL USING 
                             className="absolute top-2 right-2 p-2 bg-cyan-500/20 hover:bg-cyan-500/40 rounded-lg transition-all"
                         >
                             <Clipboard size={14} />
+                        </button>
+                    </div>
+                </div>
+                
+                <div>
+                    <div className="flex items-center gap-2 mb-2 text-emerald-400 font-black uppercase text-[10px] tracking-widest">
+                        <ShieldCheck size={14} /> Paso 6: Migración Fiabilidad, Inspecciones, Mejora y Calidad (RLS Segura)
+                    </div>
+                    <p className="text-[10px] text-slate-300 mb-2">
+                        Script transaccional completo con 10 tablas nuevas, 13 checklists iniciales, componente Cinta nº 5 HP100 (sin confundir con CT-5), vistas analíticas y RLS por rol sin políticas permisivas.
+                    </p>
+                    <div className="relative group">
+                        <pre className="bg-black/50 p-4 rounded-xl text-[10px] font-mono overflow-x-auto max-h-56 text-emerald-200 border border-emerald-900/40">
+                            {reliabilityMigrationSql}
+                        </pre>
+                        <button 
+                            onClick={() => copyToClipboard(reliabilityMigrationSql, "Script SQL completo de Fiabilidad copiado. Pégalo y ejecútalo en el SQL Editor de Supabase.")}
+                            className="absolute top-2 right-2 px-2.5 py-1.5 bg-emerald-500/30 hover:bg-emerald-500/50 rounded-lg transition-all flex items-center gap-1.5 text-[10px] font-bold"
+                        >
+                            <Clipboard size={13} /> Copiar SQL completo
                         </button>
                     </div>
                 </div>
