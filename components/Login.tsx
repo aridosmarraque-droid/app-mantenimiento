@@ -4,7 +4,7 @@ import { getWorkers } from '../services/db';
 import { Loader2, UserCircle, AlertTriangle, RefreshCcw } from 'lucide-react';
 
 interface LoginProps {
-  onLogin: (worker: Worker) => void;
+  onLogin: (worker: Worker, pin: string) => void;
 }
 
 export const Login: React.FC<LoginProps> = ({ onLogin }) => {
@@ -45,7 +45,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     // Auth simple: 4 primeros dígitos del DNI
     const firstFour = worker.dni ? worker.dni.substring(0, 4) : '0000';
     if (password === firstFour) {
-      onLogin(worker);
+      onLogin(worker, password);
     } else {
       setError('Clave incorrecta (4 primeros dígitos del DNI)');
     }
