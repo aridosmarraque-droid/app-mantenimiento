@@ -11,12 +11,19 @@ import {
     OperationLog, 
     MaintenanceDefinition, 
     OperationType, 
+    StoppageStatus,
     CPDailyReport, 
     CPWeeklyPlan, 
     PersonalReport, 
     CRDailyReport,
     WorkerDocument,
-    SpecificCostRule
+    SpecificCostRule,
+    PRLDocumentType,
+    PRLCategory,
+    Subcontractor,
+    SubcontractorWorker,
+    PRLAssignment,
+    CompanyPRLDocument
 } from '../types';
 
 // --- HELPERS ---
@@ -48,6 +55,20 @@ const mapWorker = (w: any): Worker => ({
     medicalAptitude: w.aptitud_medica
 });
 
+const mapStoppageStatus = (val: any): StoppageStatus | undefined => {
+    if (val === 'SI' || val === 'YES' || val === true) return 'YES';
+    if (val === 'NO' || val === false) return 'NO';
+    if (val === 'DESCONOCIDO' || val === 'UNKNOWN') return 'UNKNOWN';
+    return undefined;
+};
+
+const toDbStoppageStatus = (val?: StoppageStatus): string | undefined => {
+    if (val === 'YES') return 'SI';
+    if (val === 'NO') return 'NO';
+    if (val === 'UNKNOWN') return 'DESCONOCIDO';
+    return undefined;
+};
+
 const mapLogFromDb = (dbLog: any): OperationLog => {
     const parsedDate = new Date(dbLog.fecha);
     return {
@@ -67,7 +88,10 @@ const mapLogFromDb = (dbLog: any): OperationLog => {
         description: dbLog.descripcion || dbLog.description, 
         materials: dbLog.materiales,
         maintenanceDefId: dbLog.mantenimiento_def_id,
-        fuelLitres: dbLog.litros_combustible != null ? Number(dbLog.litros_combustible) : undefined
+        fuelLitres: dbLog.litros_combustible != null ? Number(dbLog.litros_combustible) : undefined,
+        causedStoppage: mapStoppageStatus(dbLog.provoco_parada),
+        stoppageMinutes: dbLog.duracion_parada_min != null ? Number(dbLog.duracion_parada_min) : null,
+        stoppagePending: dbLog.duracion_parada_pendiente != null ? Boolean(dbLog.duracion_parada_pendiente) : undefined
     };
 };
 
@@ -150,7 +174,9 @@ const mapMachine = (m: any): Machine => {
         responsibleWorkerId: m.responsable_id,
         activo: m.activo !== undefined ? m.activo : true,
         vinculadaProduccion: !!m.vinculada_produccion,
-        fuelType: m.tipo_gasoil === 'GASOIL_A' ? 'GASOIL_A' : 'GASOIL_B'
+        fuelType: m.tipo_gasoil === 'GASOIL_A' ? 'GASOIL_A' : 'GASOIL_B',
+        counterUnit: m.unidad_contador === 'KM' ? 'KM' : 'HOURS',
+        counterVerified: Boolean(m.contador_verificado)
     };
 };
 
@@ -294,6 +320,19 @@ export const getSubCentersByCenter = async (centerId: string): Promise<SubCenter
     }));
 };
 
+export const getAllSubCenters = async (): Promise<SubCenter[]> => {
+    if (!isConfigured) return [];
+    const { data, error } = await supabase.from('mant_subcentros').select('*');
+    if (error) return [];
+    return (data || []).map(s => ({
+        id: s.id,
+        centerId: s.centro_id,
+        name: s.nombre,
+        tracksProduction: s.campo_produccion !== null && s.campo_produccion !== undefined,
+        productionField: s.campo_produccion
+    }));
+};
+
 export const createSubCenter = async (sub: Omit<SubCenter, 'id'>): Promise<void> => {
     if (!isConfigured) return;
     const { error } = await supabase.from('mant_subcentros').insert({
@@ -432,15 +471,23 @@ export const updateMachineAttributes = async (id: string, updates: Partial<Machi
     if (updates.activo !== undefined) p.activo = updates.activo;
     if (updates.vinculadaProduccion !== undefined) p.vinculada_produccion = updates.vinculadaProduccion;
     if (updates.fuelType !== undefined) p.tipo_gasoil = updates.fuelType;
+    if (updates.counterUnit !== undefined) p.unidad_contador = updates.counterUnit;
+    if (updates.counterVerified !== undefined) p.contador_verificado = updates.counterVerified;
 
     let { error } = await supabase.from('mant_maquinas').update(p).eq('id', id);
-    if (error && String(error.message || '').includes('tipo_gasoil')) {
-        if (updates.fuelType === 'GASOIL_A') {
+    if (error && /tipo_gasoil|unidad_contador|contador_verificado/.test(String(error.message || ''))) {
+        if (updates.fuelType === 'GASOIL_A' && String(error.message || '').includes('tipo_gasoil')) {
             throw new Error("Falta la columna 'tipo_gasoil' en Supabase (tabla mant_maquinas). Ejecute el SQL en Sistema > Diagnóstico DB para habilitar Gasoil A/B.");
         }
         delete p.tipo_gasoil;
-        const retry = await supabase.from('mant_maquinas').update(p).eq('id', id);
-        error = retry.error;
+        delete p.unidad_contador;
+        delete p.contador_verificado;
+        if (Object.keys(p).length > 0) {
+            const retry = await supabase.from('mant_maquinas').update(p).eq('id', id);
+            error = retry.error;
+        } else {
+            error = null;
+        }
     }
     if (error) throw error;
 };
@@ -523,7 +570,7 @@ export const saveOperationLog = async (log: Omit<OperationLog, 'id'>): Promise<v
     console.log("[DATABASE] Iniciando saveOperationLog para máquina:", log.machineId);
 
     // 1. Insertar el registro técnico principal
-    const { error: insertError } = await supabase.from('mant_registros').insert({
+    const insertPayload: any = {
         fecha: toLocalDateString(log.date),
         trabajador_id: log.workerId,
         maquina_id: log.machineId,
@@ -540,7 +587,28 @@ export const saveOperationLog = async (log: Omit<OperationLog, 'id'>): Promise<v
         materiales: log.materials,
         mantenimiento_def_id: log.maintenanceDefId,
         litros_combustible: log.fuelLitres
-    });
+    };
+
+    if (log.causedStoppage !== undefined) {
+        insertPayload.provoco_parada = toDbStoppageStatus(log.causedStoppage);
+    }
+    if (log.stoppageMinutes !== undefined) {
+        insertPayload.duracion_parada_min = log.stoppageMinutes;
+    }
+    if (log.stoppagePending !== undefined) {
+        insertPayload.duracion_parada_pendiente = log.stoppagePending;
+    }
+
+    let { error: insertError } = await supabase.from('mant_registros').insert(insertPayload);
+
+    // Compatibilidad automática si aún no se ha ejecutado el SQL de nuevas columnas en Supabase
+    if (insertError && /provoco_parada|duracion_parada_min|duracion_parada_pendiente/.test(String(insertError.message || ''))) {
+        delete insertPayload.provoco_parada;
+        delete insertPayload.duracion_parada_min;
+        delete insertPayload.duracion_parada_pendiente;
+        const retry = await supabase.from('mant_registros').insert(insertPayload);
+        insertError = retry.error;
+    }
     
     if (insertError) {
         console.error("[DATABASE] Error crítico en inserción mant_registros:", insertError);
@@ -908,8 +976,22 @@ export const updateOperationLog = async (id: string, log: Partial<OperationLog>)
     if (log.breakdownSolution !== undefined) p.solucion_averia = log.breakdownSolution;
     if (log.description !== undefined) p.descripcion = log.description;
     if (log.materials !== undefined) p.materiales = log.materials;
+    if (log.causedStoppage !== undefined) p.provoco_parada = toDbStoppageStatus(log.causedStoppage);
+    if (log.stoppageMinutes !== undefined) p.duracion_parada_min = log.stoppageMinutes;
+    if (log.stoppagePending !== undefined) p.duracion_parada_pendiente = log.stoppagePending;
 
-    const { error } = await supabase.from('mant_registros').update(p).eq('id', id);
+    let { error } = await supabase.from('mant_registros').update(p).eq('id', id);
+    if (error && /provoco_parada|duracion_parada_min|duracion_parada_pendiente/.test(String(error.message || ''))) {
+        delete p.provoco_parada;
+        delete p.duracion_parada_min;
+        delete p.duracion_parada_pendiente;
+        if (Object.keys(p).length > 0) {
+            const retry = await supabase.from('mant_registros').update(p).eq('id', id);
+            error = retry.error;
+        } else {
+            error = null;
+        }
+    }
     if (error) throw error;
 };
 
@@ -1001,7 +1083,8 @@ export const getCPReportsByRange = async (start: Date, end: Date): Promise<CPDai
         crusherEnd: Number(r.machacadora_fin || 0),
         millsStart: Number(r.molinos_inicio || 0),
         millsEnd: Number(r.molinos_fin || 0),
-        comments: r.comentarios
+        comments: r.comentarios,
+        aiAnalysis: r.analisis_ia || r.ai_analysis || undefined
     }));
 };
 
@@ -1018,7 +1101,8 @@ export const getLastCRReport = async (): Promise<CRDailyReport | null> => {
         washingEnd: Number(r.lavado_fin || 0),
         trituracion_inicio: Number(r.trituracion_inicio || 0),
         trituracion_fin: Number(r.trituracion_fin || 0),
-        comments: r.comentarios
+        comments: r.comentarios,
+        aiAnalysis: r.analisis_ia || r.ai_analysis || undefined
     };
 };
 
@@ -1054,7 +1138,8 @@ export const getCRReportsByRange = async (start: Date, end: Date): Promise<CRDai
         washingEnd: Number(r.lavado_fin || 0),
         trituracion_inicio: Number(r.trituracion_inicio || 0),
         trituracion_fin: Number(r.trituracion_fin || 0),
-        comments: r.comentarios
+        comments: r.comentarios,
+        aiAnalysis: r.analisis_ia || r.ai_analysis || undefined
     }));
 };
 
@@ -1081,6 +1166,25 @@ export const getCPWeeklyPlan = async (mondayDate: string): Promise<CPWeeklyPlan 
         hoursThu: data.horas_jueves,
         hoursFri: data.horas_viernes
     };
+};
+
+export const getCPWeeklyPlansByRange = async (startMonday: string, endMonday: string): Promise<CPWeeklyPlan[]> => {
+    if (!isConfigured) return [];
+    const { data, error } = await supabase
+        .from('cp_planificacion')
+        .select('*')
+        .gte('fecha_lunes', startMonday)
+        .lte('fecha_lunes', endMonday);
+    if (error || !data) return [];
+    return data.map((d: any) => ({
+        id: d.id,
+        mondayDate: d.fecha_lunes,
+        hoursMon: Number(d.horas_lunes || 0),
+        hoursTue: Number(d.horas_martes || 0),
+        hoursWed: Number(d.horas_miercoles || 0),
+        hoursThu: Number(d.horas_jueves || 0),
+        hoursFri: Number(d.horas_viernes || 0)
+    }));
 };
 
 export const saveCPWeeklyPlan = async (plan: CPWeeklyPlan): Promise<void> => {
